@@ -1,0 +1,378 @@
+% ============================================================
+% Question 8: Empirical Analysis of Search Structures
+% Plug-in fragment — requires in the parent document:
+%   \usepackage{graphicx}
+%   \usepackage{float}
+%   \usepackage{caption}
+%   \usepackage{listings}  (already present in Assignment_3)
+%   \usepackage{booktabs}  (already present in Assignment_3)
+%   Graphs must be in a subdirectory called "graphs/" relative
+%   to the compiled .tex file.
+% ============================================================
+
+\Needspace{50\baselineskip}
+\section*{Question 8: Empirical Analysis of Search Structures}
+
+We compare three data structures --- Binary Search Tree (BST), Red-Black Tree (RBTree),
+and Hash Table (separate chaining) --- on \texttt{Insert(x)} and \texttt{Search(x)}
+across dataset sizes $n \in \{10^3, 10^4, 10^5\}$ and three input patterns: random,
+sorted, and adversarial.
+
+% ── 1. Implementations ─────────────────────────────────────────────────────
+
+\subsection*{1. Data Structure Implementations}
+
+\subsubsection*{1a. Binary Search Tree}
+
+The BST uses iterative insertion and search (no recursion limit risk). Height is
+computed with a recursive DFS after raising \texttt{sys.setrecursionlimit}.
+
+\begin{lstlisting}[language=Python]
+class BSTNode:
+    __slots__ = ('key', 'left', 'right')
+    def __init__(self, key):
+        self.key = key; self.left = None; self.right = None
+
+class BST:
+    def __init__(self): self.root = None
+
+    def insert(self, key):
+        if self.root is None: self.root = BSTNode(key); return
+        cur = self.root
+        while True:
+            if key < cur.key:
+                if cur.left is None: cur.left = BSTNode(key); return
+                cur = cur.left
+            elif key > cur.key:
+                if cur.right is None: cur.right = BSTNode(key); return
+                cur = cur.right
+            else: return  # duplicate
+
+    def search(self, key):
+        cur = self.root
+        while cur:
+            if key == cur.key: return True
+            cur = cur.left if key < cur.key else cur.right
+        return False
+
+    def height(self):
+        def _h(node):
+            if node is None: return -1
+            return 1 + max(_h(node.left), _h(node.right))
+        import sys; sys.setrecursionlimit(200_000)
+        return _h(self.root)
+\end{lstlisting}
+
+\subsubsection*{1b. Red-Black Tree}
+
+The RBTree follows the classic CLRS insertion algorithm. A sentinel \texttt{NIL} node
+(coloured BLACK) simplifies boundary conditions. The \texttt{\_fix\_insert} procedure
+handles all three rebalancing cases and their mirror images.
+
+\begin{lstlisting}[language=Python]
+RED, BLACK = 0, 1
+
+class RBTree:
+    def __init__(self):
+        self.NIL  = RBNode(None, BLACK)   # sentinel
+        self.root = self.NIL
+
+    def insert(self, key):
+        z = RBNode(key); z.left = z.right = self.NIL
+        y = self.NIL; x = self.root
+        while x is not self.NIL:
+            y = x
+            if z.key < x.key: x = x.left
+            elif z.key > x.key: x = x.right
+            else: return  # duplicate
+        z.parent = y
+        if y is self.NIL: self.root = z
+        elif z.key < y.key: y.left = z
+        else: y.right = z
+        self._fix_insert(z)
+
+    def _fix_insert(self, z):
+        while z.parent.color == RED:
+            if z.parent is z.parent.parent.left:
+                y = z.parent.parent.right          # uncle
+                if y.color == RED:                 # Case 1
+                    z.parent.color = BLACK
+                    y.color        = BLACK
+                    z.parent.parent.color = RED
+                    z = z.parent.parent
+                else:
+                    if z is z.parent.right:        # Case 2
+                        z = z.parent
+                        self._left_rotate(z)
+                    z.parent.color = BLACK         # Case 3
+                    z.parent.parent.color = RED
+                    self._right_rotate(z.parent.parent)
+            else:                                  # mirror cases
+                y = z.parent.parent.left
+                if y.color == RED:
+                    z.parent.color = BLACK
+                    y.color        = BLACK
+                    z.parent.parent.color = RED
+                    z = z.parent.parent
+                else:
+                    if z is z.parent.left:
+                        z = z.parent
+                        self._right_rotate(z)
+                    z.parent.color = BLACK
+                    z.parent.parent.color = RED
+                    self._left_rotate(z.parent.parent)
+        self.root.color = BLACK
+\end{lstlisting}
+
+\subsubsection*{1c. Hash Table (Separate Chaining)}
+
+Each bucket holds a Python list. The load-factor threshold is 0.75; on breach the
+capacity is doubled and all keys are rehashed.
+
+\begin{lstlisting}[language=Python]
+class HashTable:
+    def __init__(self, capacity=1024):
+        self.capacity = capacity
+        self.table    = [[] for _ in range(capacity)]
+        self.size     = 0
+
+    def _hash(self, key): return key % self.capacity
+
+    def insert(self, key):
+        idx = self._hash(key)
+        if key not in self.table[idx]:
+            self.table[idx].append(key); self.size += 1
+            if self.size > 0.75 * self.capacity:
+                self._resize()
+
+    def search(self, key):
+        return key in self.table[self._hash(key)]
+
+    def _resize(self):
+        old = self.table; self.capacity *= 2
+        self.table = [[] for _ in range(self.capacity)]; self.size = 0
+        for chain in old:
+            for k in chain: self.insert(k)
+\end{lstlisting}
+
+% ── 2. Dataset Design ───────────────────────────────────────────────────────
+
+\Needspace{8\baselineskip}
+\subsection*{2. Dataset Design}
+
+Three input patterns are generated for each size $n$:
+
+\begin{enumerate}
+  \item \textbf{Random:} $n$ unique integers drawn without replacement from $[0,\,10n)$
+        via \texttt{random.sample}.  Expected BST height $\approx 2.5\ln n$.
+  \item \textbf{Sorted:} the sequence $0,1,\ldots,n-1$.  Worst case for the BST
+        (height $n-1$); benign for the hash table since consecutive integers spread
+        evenly across buckets.
+  \item \textbf{Adversarial:} multiples of the initial hash capacity
+        $\{0,\,1024,\,2048,\,\ldots\}$.  This forces all keys into bucket~0 before the
+        first resize, maximising collisions, while also being sorted and therefore worst
+        case for the BST.
+\end{enumerate}
+
+\begin{lstlisting}[language=Python]
+def make_datasets(n):
+    random_data  = random.sample(range(10 * n), n)
+    sorted_data  = list(range(n))
+    adversarial  = [i * 1024 for i in range(n)]   # all hash to bucket 0
+    return random_data, sorted_data, adversarial
+
+SIZES  = [1_000, 10_000, 100_000]
+LABELS = ['Random', 'Sorted', 'Adversarial']
+\end{lstlisting}
+
+% ── 3. Benchmarking ─────────────────────────────────────────────────────────
+
+\Needspace{8\baselineskip}
+\subsection*{3. Benchmarking Helpers}
+
+Insertion time covers the full batch of $n$ keys.  Search time is measured over
+200 random lookups from the inserted set.  Tree height and hash-table statistics
+are collected after all insertions.
+
+\begin{lstlisting}[language=Python]
+def bench(ds_class, data, search_sample=200):
+    ds = ds_class()
+    t0 = time.perf_counter()
+    for k in data: ds.insert(k)
+    insert_time = time.perf_counter() - t0
+
+    sample = random.choices(data, k=search_sample)
+    t0 = time.perf_counter()
+    for k in sample: ds.search(k)
+    search_time = time.perf_counter() - t0
+
+    extra = {}
+    if hasattr(ds, 'height'):
+        try:    extra['height'] = ds.height()
+        except RecursionError: extra['height'] = '> limit'
+    if hasattr(ds, 'avg_chain_length'):
+        extra['avg_chain']   = round(ds.avg_chain_length(), 3)
+        extra['collisions']  = ds.collision_count()
+        extra['load_factor'] = round(ds.load_factor(),  3)
+    return insert_time, search_time, extra
+\end{lstlisting}
+
+% ── 4. Performance Results ──────────────────────────────────────────────────
+
+\subsection*{4. Performance Results}
+
+\subsubsection*{Insertion Time}
+
+\begin{center}
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Structure} & \textbf{Pattern} & $n=10^3$ (s) & $n=10^4$ (s) & $n=10^5$ (s) \\
+\midrule
+BST       & Random      & 0.0012 & 0.0130 & 0.3036   \\
+BST       & Sorted      & 0.0508 & 3.2350 & 332.28   \\
+BST       & Adversarial & 0.0530 & 3.1578 & 339.92   \\
+\midrule
+RBTree    & Random      & 0.0021 & 0.0189 & 0.3726   \\
+RBTree    & Sorted      & 0.0046 & 0.0317 & 0.4262   \\
+RBTree    & Adversarial & 0.0030 & 0.0277 & 0.4481   \\
+\midrule
+HashTable & Random      & 0.0010 & 0.0136 & 0.6404   \\
+HashTable & Sorted      & 0.0024 & 0.0610 & 0.5124   \\
+HashTable & Adversarial & 0.0498 & 0.0719 & 1.4434   \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Search Time (200 operations)}
+
+\begin{center}
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Structure} & \textbf{Pattern} & $n=10^3$ (s) & $n=10^4$ (s) & $n=10^5$ (s) \\
+\midrule
+BST       & Random      & 0.000187 & 0.000211 & 0.000425 \\
+BST       & Sorted      & 0.011363 & 0.065342 & 0.659423 \\
+BST       & Adversarial & 0.008597 & 0.052821 & 0.574438 \\
+\midrule
+RBTree    & Random      & 0.000295 & 0.000396 & 0.000492 \\
+RBTree    & Sorted      & 0.000293 & 0.000302 & 0.000425 \\
+RBTree    & Adversarial & 0.000157 & 0.000213 & 0.000479 \\
+\midrule
+HashTable & Random      & 0.000046 & 0.000079 & 0.000097 \\
+HashTable & Sorted      & 0.000091 & 0.000063 & 0.000085 \\
+HashTable & Adversarial & 0.000376 & 0.000603 & 0.000663 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsubsection*{Tree Heights}
+
+\begin{center}
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Structure} & \textbf{Pattern} & $n=10^3$ & $n=10^4$ & $n=10^5$ \\
+\midrule
+BST    & Random      & 22    & 32      & 40      \\
+BST    & Sorted      & 999   & 9\,999  & 99\,999 \\
+BST    & Adversarial & 999   & 9\,999  & 99\,999 \\
+\midrule
+RBTree & Random      & 11    & 15      & 19      \\
+RBTree & Sorted      & 16    & 23      & 30      \\
+RBTree & Adversarial & 16    & 23      & 30      \\
+\bottomrule
+\multicolumn{5}{l}{\small Theoretical bound: $h_{\mathrm{RB}} \leq 2\log_2(n+1)
+  \approx 20,\,27,\,34$ for $n=10^3,10^4,10^5$.}
+\end{tabular}
+\end{center}
+
+\subsubsection*{Hash Table Statistics}
+
+\begin{center}
+\begin{tabular}{llrrr}
+\toprule
+\textbf{Pattern} & \textbf{Metric} & $n=10^3$ & $n=10^4$ & $n=10^5$ \\
+\midrule
+Random
+  & Load factor      & 0.488  & 0.610  & 0.381  \\
+  & Avg chain length & 1.233  & 1.289  & 1.155  \\
+  & Total collisions & 189    & 2\,245   & 13\,429 \\
+\midrule
+Sorted
+  & Load factor      & 0.488  & 0.610  & 0.381  \\
+  & Avg chain length & 1.000  & 1.000  & 1.000  \\
+  & Total collisions & 0      & 0      & 0      \\
+\midrule
+Adversarial
+  & Load factor      & 0.488  & 0.610  & 0.381  \\
+  & Avg chain length & 500.0  & 625.0  & 390.6  \\
+  & Total collisions & 998    & 9\,984   & 99\,744 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ── 5. Plots ────────────────────────────────────────────────────────────────
+
+\subsection*{5. Plots}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{../graphs/01_insert_search_performance.png}
+  \caption{Log--log plot of insertion time (left) and search time (right).
+           BST sorted/adversarial curves are clearly super-linear.}
+  \label{fig:q8-perf}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\linewidth]{../graphs/02_tree_heights_vs_bounds.png}
+  \caption{Observed tree heights vs.\ theoretical bounds (broken-axis plot).
+           The upper panel shows degenerate BST heights; the lower panel shows
+           RBTree and BST-random heights against $\log_2 n$ and $2\log_2(n+1)$.}
+  \label{fig:q8-heights}
+\end{figure}
+
+% ── 6. Discussion ───────────────────────────────────────────────────────────
+
+\subsection*{6. Discussion and Interpretation}
+
+\textbf{Binary Search Tree.}
+Under random input the BST height grows as $\approx 2.5\ln n$ (observed: 22, 32, 40),
+and both insertion and search follow near-$O(\log n)$ behaviour.  Under sorted or
+adversarial input every key is the new maximum, producing a degenerate right-skewed
+chain of height $n-1$.  Total insertion cost becomes $O(n^2)$ (332\,s at $n=10^5$)
+and per-search cost grows to $O(n)$ (0.66\,s for 200 lookups).
+
+\textbf{Red-Black Tree.}
+Across all three patterns the RBTree height stays within the guarantee
+$h \leq 2\log_2(n+1)$.  Insertion time grows as $O(n\log n)$ uniformly (0.37--0.45\,s
+at $n=10^5$), confirming that the $O(\log n)$ fix-up overhead is absorbed regardless
+of input order.
+
+\textbf{Hash Table.}
+Under random and sorted input average chain length stays below 1.3 and search time
+is essentially constant (46--97\,$\mu$s for 200 ops).  Under adversarial input (all
+keys $\equiv 0 \pmod{1024}$) chains grow to $n/2$ before the first resize;
+dynamic doubling reduces but does not eliminate this effect, leaving chains of length
+$n/2^k$ after $k$ resizes.
+
+\textbf{Alignment with theoretical complexity.}
+
+\begin{center}
+\begin{tabular}{l l l p{5.2cm}}
+\toprule
+\textbf{Structure} & \textbf{Pattern} & \textbf{Theoretical} & \textbf{Empirical Outcome} \\
+\midrule
+BST       & Random             & $O(\log n)$ avg    & Consistent \\
+BST       & Sorted/Adversarial & $O(n)$ worst case  & Consistent (332\,s at $n=10^5$) \\
+RBTree    & All patterns       & $O(\log n)$        & Consistent ($h\leq 2\log_2(n+1)$) \\
+HashTable & Random/Sorted      & $O(1)$ avg         & Consistent \\
+HashTable & Adversarial        & $O(n)$ worst case  & Partially mitigated by resizing \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+The RBTree provides the most reliable asymptotic behaviour across all input patterns.
+The hash table delivers the fastest average-case performance but degrades under
+adversarial modular inputs, motivating the use of randomised or universal hash
+functions in practice.
